@@ -5,9 +5,15 @@ import os
 import json
 import requests
 import feedparser
+import sys
 from friend_circle_lite import HEADERS_XML, timeout
 from friend_circle_lite.utils.time import format_published_time
 from friend_circle_lite.utils.url import replace_non_domain
+
+# 确保Python默认编码为UTF-8
+if sys.version_info[0] < 3:
+    reload(sys)
+    sys.setdefaultencoding('utf-8')
 
 def check_feed(blog_url, session):
     """
@@ -67,8 +73,12 @@ def parse_feed(url, session, count=5, blog_url=''):
     """
     try:
         response = session.get(url, headers=HEADERS_XML, timeout=timeout)
-        response.encoding = response.apparent_encoding or 'utf-8'
-        feed = feedparser.parse(response.text)
+        # 优先使用显式设置的编码，然后是chardet检测的编码，最后默认UTF-8
+        if not response.encoding or response.encoding == 'ISO-8859-1':
+            response.encoding = response.apparent_encoding or 'utf-8'
+        
+        # 对于feedparser，直接传递content而不是text，让它自己处理编码
+        feed = feedparser.parse(response.content)
         
         result = {
             'website_name': feed.feed.title if 'title' in feed.feed else '', # type: ignore
@@ -92,13 +102,25 @@ def parse_feed(url, session, count=5, blog_url=''):
             # 处理链接中可能存在的错误，比如ip或localhost
             article_link = replace_non_domain(entry.link, blog_url) if 'link' in entry else '' # type: ignore
             
+            # 确保所有文本字段都正确编码
+            title = entry.title if 'title' in entry else ''
+            summary = entry.summary if 'summary' in entry else ''
+            
+            # 处理content字段
+            content = ''
+            if 'content' in entry and entry.content:
+                content = entry.content[0].value
+            elif 'description' in entry:
+                content = entry.description
+            
+            # 确保所有字段都是字符串类型，避免编码问题
             article = {
-                'title': entry.title if 'title' in entry else '',
-                'author': result['author'],
-                'link': article_link,
-                'published': published,
-                'summary': entry.summary if 'summary' in entry else '',
-                'content': entry.content[0].value if 'content' in entry and entry.content else entry.description if 'description' in entry else ''
+                'title': str(title) if title else '',
+                'author': str(result['author']) if result['author'] else '',
+                'link': str(article_link) if article_link else '',
+                'published': str(published) if published else '',
+                'summary': str(summary) if summary else '',
+                'content': str(content) if content else ''
             }
             result['articles'].append(article)
         
